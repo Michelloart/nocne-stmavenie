@@ -8,17 +8,14 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Aktualizácia z GitHub Releases (verejný repozitár "vlastník/názov").
- * Tag vydania musí byť "v<číslo>", napr. v2; číslo = versionCode. K vydaniu patrí jeden .apk súbor.
+ * Aktualizácia z verejného GitHub repozitára "vlastník/názov", priečinok update/:
+ * version.txt (číslo = versionCode) a nocne-stmavenie.apk.
  * Inštaláciu musí používateľ raz potvrdiť v systémovom okne.
  */
 final class Updater {
@@ -46,18 +43,11 @@ final class Updater {
     private static String doCheck(Context ctx, String repo) throws Exception {
         if (repo == null || !repo.matches("[\\w.-]+/[\\w.-]+"))
             return "Zadaj repozitár v tvare vlastník/názov.";
-        JSONObject rel = new JSONObject(readString("https://api.github.com/repos/" + repo + "/releases/latest"));
-        String tag = rel.getString("tag_name");
-        int remote = Integer.parseInt(tag.replaceAll("[^0-9]", ""));
+        String base = "https://raw.githubusercontent.com/" + repo + "/main/update/";
+        int remote = Integer.parseInt(readString(base + "version.txt").trim());
         int local = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionCode;
         if (remote <= local) return "Máš najnovšiu verziu (" + local + ").";
-        String url = null;
-        JSONArray assets = rel.getJSONArray("assets");
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject a = assets.getJSONObject(i);
-            if (a.getString("name").endsWith(".apk")) { url = a.getString("browser_download_url"); break; }
-        }
-        if (url == null) return "Vydanie " + tag + " neobsahuje APK.";
+        String url = base + "nocne-stmavenie.apk";
 
         if (Build.VERSION.SDK_INT < 21) return "Aktualizácia vyžaduje Android 5+.";
         PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
@@ -95,9 +85,8 @@ final class Updater {
         c.setReadTimeout(30000);
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "nocne-stmavenie");
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        int code = c.getResponseCode();
-        if (code == 404) throw new Exception("repozitár alebo vydanie sa nenašlo (musí byť verejný)");
+                int code = c.getResponseCode();
+        if (code == 404) throw new Exception("repozitár alebo súbor sa nenašiel (musí byť verejný)");
         if (code != 200) throw new Exception("HTTP " + code);
         return c;
     }
