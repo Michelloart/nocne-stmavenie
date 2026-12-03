@@ -127,7 +127,7 @@ public class MainActivity extends Activity {
         final EditText repo = new EditText(this);
         repo.setHint("GitHub repozitár (vlastník/názov)");
         repo.setSingleLine(true);
-        repo.setText(sp.getString("repo", ""));
+        repo.setText(sp.getString("repo", Updater.DEFAULT_REPO));
         root.addView(repo);
         final TextView upStatus = text("Verzia " + versionName(), 13);
         Button ub = new Button(this);

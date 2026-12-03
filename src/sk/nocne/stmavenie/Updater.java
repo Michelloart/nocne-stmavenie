@@ -21,6 +21,8 @@ import java.net.URL;
 final class Updater {
     interface Callback { void onStatus(String msg); }
 
+    static final String DEFAULT_REPO = "Michelloart/nocne-stmavenie";
+
     private Updater() {}
 
     static void check(final Context ctx, final String repo, final Callback cb) {

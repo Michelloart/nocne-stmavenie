@@ -23,6 +23,9 @@ import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.TextView;
 import android.view.WindowManager;
 
 /**
@@ -33,6 +36,7 @@ public class DimService extends Service implements SensorEventListener,
         SharedPreferences.OnSharedPreferenceChangeListener {
 
     static final String ACTION_STOP = "sk.nocne.stmavenie.STOP";
+    static final String ACTION_PANEL = "sk.nocne.stmavenie.PANEL";
     private static final String CHANNEL = "dim";
     private static final int NOTIF_ID = 1;
 
@@ -89,6 +93,8 @@ public class DimService extends Service implements SensorEventListener,
             return START_NOT_STICKY;
         }
         applyConfig();
+        ensureHandle();
+        if (intent != null && ACTION_PANEL.equals(intent.getAction())) showPanel();
         return START_STICKY;
     }
 
@@ -99,6 +105,8 @@ public class DimService extends Service implements SensorEventListener,
         h.removeCallbacksAndMessages(null);
         if (sensorOn) sm.unregisterListener(this);
         sensorOn = false;
+        hidePanel();
+        removeHandle();
         removeOverlay();
         shownDim = 0f;
         super.onDestroy();
@@ -301,6 +309,186 @@ public class DimService extends Service implements SensorEventListener,
             try { wm.removeView(overlay); } catch (Exception ignored) { }
             attached = false;
         }
+    }
+
+    // ------------------------------------------------- šípka a menu na okraji
+
+    private View handle;
+    private View panel;
+    private TextView panelStatus;
+    private final Runnable panelTick = new Runnable() {
+        public void run() {
+            if (panel == null) return;
+            String lux = lastLux >= 0 ? " · " + Math.round(lastLux) + " lx" : "";
+            panelStatus.setText("Stmavenie " + Math.round(shownDim * 100) + " %" + lux + " (" + source + ")");
+            h.postDelayed(this, 700);
+        }
+    };
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private WindowManager.LayoutParams touchParams(int w, int hgt, int gravity) {
+        int type = Build.VERSION.SDK_INT >= 26
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, hgt, type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        p.gravity = gravity;
+        return p;
+    }
+
+    private void ensureHandle() {
+        if (handle != null || !Cfg.canOverlay(this)) return;
+        TextView t = new TextView(this);
+        t.setText("\u2039");
+        t.setTextSize(30);
+        t.setTextColor(0xFFCCCCCC);
+        t.setGravity(Gravity.CENTER);
+        t.setBackgroundColor(0x99202020);
+        t.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { if (panel == null) showPanel(); else hidePanel(); }
+        });
+        try {
+            wm.addView(t, touchParams(dp(36), dp(80), Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+            handle = t;
+        } catch (Exception ignored) { }
+    }
+
+    private void removeHandle() {
+        if (handle != null) {
+            try { wm.removeView(handle); } catch (Exception ignored) { }
+            handle = null;
+        }
+    }
+
+    private void showPanel() {
+        if (panel != null || !Cfg.canOverlay(this)) return;
+        ensureHandle();
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        TextView title = label("Nočné stmavenie", 18);
+        head.addView(title, new android.widget.LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = label("  \u2715  ", 20);
+        close.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { hidePanel(); }
+        });
+        head.addView(close);
+        col.addView(head);
+
+        panelStatus = label("", 13);
+        col.addView(panelStatus);
+
+        final Button modeBtn = new Button(this);
+        modeBtn.setAllCaps(false);
+        modeBtn.setText(modeName());
+        modeBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int m = (sp.getInt(Cfg.KEY_MODE, Cfg.MODE_AUTO) + 1) % 3;
+                sp.edit().putInt(Cfg.KEY_MODE, m).apply();
+                ((Button) v).setText(modeName());
+            }
+        });
+        col.addView(modeBtn);
+
+        int cap = Cfg.cap();
+        addSlider(col, "Noc (max)", Cfg.KEY_MAX, 70, 0, cap, " %");
+        addSlider(col, "Deň (min)", Cfg.KEY_MIN, 0, 0, cap, " %");
+        addSlider(col, "Citlivosť", Cfg.KEY_SENS, 5, 1, 10, "");
+        addSlider(col, "Ručne", Cfg.KEY_MANUAL, 50, 0, cap, " %");
+
+        final TextView upd = label("", 12);
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        Button ub = new Button(this);
+        ub.setAllCaps(false);
+        ub.setText("Aktualizovať");
+        ub.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                upd.setText("Kontrolujem…");
+                Updater.check(DimService.this, sp.getString("repo", Updater.DEFAULT_REPO),
+                        new Updater.Callback() { public void onStatus(String m) { upd.setText(m); } });
+            }
+        });
+        Button off = new Button(this);
+        off.setAllCaps(false);
+        off.setText("Vypnúť");
+        off.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putBoolean(Cfg.KEY_ENABLED, false).apply();
+            }
+        });
+        row.addView(ub, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(off, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        col.addView(row);
+        col.addView(upd);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(0xF0181818);
+        sv.addView(col);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = Math.min(dp(380), (int) (dm.widthPixels * 0.7f));
+        int hh = (int) (dm.heightPixels * 0.9f);
+        try {
+            wm.addView(sv, touchParams(w, hh, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+            panel = sv;
+        } catch (Exception e) {
+            return;
+        }
+        // Stmavenie znovu navrch, aby menu v noci nesvietilo naplno.
+        removeOverlay();
+        applyAlpha(shown);
+        h.post(panelTick);
+    }
+
+    private void hidePanel() {
+        if (panel != null) {
+            try { wm.removeView(panel); } catch (Exception ignored) { }
+            panel = null;
+        }
+        h.removeCallbacks(panelTick);
+    }
+
+    private String modeName() {
+        int m = sp.getInt(Cfg.KEY_MODE, Cfg.MODE_AUTO);
+        return m == Cfg.MODE_AUTO ? "Režim: senzor (alebo slnko)"
+                : m == Cfg.MODE_TIME ? "Režim: podľa slnka" : "Režim: ručne";
+    }
+
+    private TextView label(String s, int size) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(0xFFDDDDDD);
+        return t;
+    }
+
+    private void addSlider(android.widget.LinearLayout col, final String name, final String key,
+                           int def, final int min, int max, final String unit) {
+        final TextView t = label("", 14);
+        t.setPadding(0, dp(6), 0, 0);
+        col.addView(t);
+        int val = Math.max(min, Math.min(max, sp.getInt(key, def)));
+        t.setText(name + ": " + val + unit);
+        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(val - min);
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
+                t.setText(name + ": " + (p + min) + unit);
+                if (user) sp.edit().putInt(key, p + min).apply();
+            }
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        col.addView(sb);
     }
 
     // ---------------------------------------------------------------- senzor
